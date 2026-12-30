@@ -175,6 +175,14 @@ class Switch
         }
     }
 
+    static int SparePort(int here, int other)
+    {
+        if (here < 0 || other < 0 || here == other) return -1;
+        for (int i = 0; i < codes.Length; i++)
+            if (i != here && i != other) return i;
+        return -1;
+    }
+
     static int Screens(int target, bool fallback = false, Step step = Step.Normal, bool firstRestore = false)
     {
         int ok = 0;
@@ -271,20 +279,21 @@ class Switch
                     return back ? (hdmi ? 2 : 1) : 0;
                 }
 
-                if (!fallback && target == 17 && check > 0 && accepted.Contains(p.label))
+                if (!fallback && target == codes[mac] && check > 0 && accepted.Contains(p.label))
                     continue;
                 if (fallback)
                 {
-                    if (!read || v == 17 || v == 18 || !accepted.Contains(p.label))
+                    int spare = SparePort(pc, mac);
+                    if (spare < 0 || !read || v == target || v == codes[spare] || !accepted.Contains(p.label))
                     {
                         Log(msg + "; fallback skipped");
                         continue;
                     }
 
                     Thread.Sleep(300);
-                    if (Owner() != 0 || !GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) || v == 17 || v == 18)
+                    if (Owner() != 0 || !GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) || v == target || v == codes[spare])
                         continue;
-                    want = 18;
+                    want = (uint)codes[spare];
                 }
 
                 if (target >= 0 && (!read || v != want))
@@ -292,13 +301,13 @@ class Switch
                     Thread.Sleep(100);
                     bool sent = SetVCPFeature(p.handle, 96, want);
                     msg += " -> " + want + (sent ? " sent" : " error " + Marshal.GetLastWin32Error());
-                    if (sent && want == 17)
+                    if (sent && !fallback && target == codes[mac])
                         accepted.Add(p.label);
                 }
                 else if (read)
                 {
                     ok++;
-                    if (target == 17)
+                    if (target == codes[mac])
                         accepted.Add(p.label);
                 }
 
@@ -441,7 +450,7 @@ class Switch
         int input = codes[owner == 1 ? pc : mac];
         if (check > 0 && now >= check)
         {
-            Screens(17, true);
+            Screens(input, true);
             Cancel();
             return;
         }
@@ -450,7 +459,7 @@ class Switch
             return;
         tries++;
         Log(Name(owner) + " attempt " + tries);
-        bool watch = owner == 0 && input == 17 && backup;
+        bool watch = owner == 0 && backup && SparePort(pc, mac) >= 0;
         if (Screens(input) >= expected || (watch && accepted.Count >= expected))
             tries = 4;
         if (watch && accepted.Count > 0 && check == 0)
@@ -636,18 +645,24 @@ class Switch
 
         var start = Add(form, new CheckBox { Enabled = canStart, Checked = startup }, "Start at Windows sign-in", 24, 248, 430, 28);
         var local = Add(form, new CheckBox { Checked = localOnly }, "Only switch when USB connects to this machine", 24, 277, 432, 28);
-        var fb = Add(form, new CheckBox { Checked = backup }, "If HDMI 1 changes, try HDMI 2 after", 24, 311, 292, 30);
+        var fb = Add(form, new CheckBox { Checked = backup }, "", 24, 311, 292, 30);
         var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 312, 65, 30);
         Add(form, new Label(), "sec", 394, 315, 60, 26);
-        var hint = Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 346, 432, 1);
-        hint.Height = hint.GetPreferredSize(new Size(hint.Width, 0)).Height;
+        var hint = Add(form, new Label { ForeColor = Color.SlateGray }, "", 24, 346, 432, 1);
+        hint.Height = hint.Font.Height * 2 + 6;
         Action refresh = delegate
         {
-            fb.Enabled = !local.Checked && b.SelectedIndex == 1;
+            int spare = SparePort(a.SelectedIndex, b.SelectedIndex);
+            fb.Enabled = !local.Checked && spare >= 0;
+            fb.Text = spare < 0 ? "Input fallback unavailable"
+                : "If " + ports[b.SelectedIndex] + " changes, try " + ports[spare] + " after";
+            hint.Text = spare < 0 ? "Choose different inputs for the two devices to enable fallback."
+                : "Checks once. If " + ports[b.SelectedIndex] + " stays selected with a blank screen, use the " + ports[spare] + " tray shortcut.";
             wait.Enabled = fb.Enabled && fb.Checked;
             onWake.Enabled = follow.Checked;
         };
         local.CheckedChanged += delegate { refresh(); };
+        a.SelectedIndexChanged += delegate { refresh(); };
         b.SelectedIndexChanged += delegate
         {
             refresh();
