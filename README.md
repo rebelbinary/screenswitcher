@@ -29,7 +29,7 @@ The defaults reflect a BENFEI USB 3.0 switch, a Fosi Audio K5 Pro DAC, a DURGOD 
 
 ## Get started
 
-1. [Download the source ZIP](https://github.com/rebelbinary/screenSwitch/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
+1. [Download the source ZIP](https://github.com/rebelbinary/screenswitcher/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
 2. Run [build.cmd](build.cmd) to create **ScreenSwitcher.exe**. It uses the Windows .NET Framework C# compiler. No Visual Studio or NuGet packages are required.
 3. Enable **DDC/CI** on each monitor if it has that setting. Turn on both video sources and switch USB to Windows.
 4. **Using different hardware?** [Configure devices](#configure-devices) before launching. Starting the app with the wrong USB IDs can make it think the other device has control.
