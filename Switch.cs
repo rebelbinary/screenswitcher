@@ -7,6 +7,10 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using System.Threading;
 
+[assembly: System.Reflection.AssemblyTitle("Screen Switcher")]
+[assembly: System.Reflection.AssemblyProduct("Screen Switcher")]
+[assembly: System.Reflection.AssemblyDescription("Switch monitor inputs with a USB peripheral switch")]
+
 class Switch
 {
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
@@ -341,10 +345,43 @@ class Switch
     static readonly string prefs = Path.ChangeExtension(Application.ExecutablePath, "ini");
     static int pc = 0, mac = 1, delay = 10;
     static bool localOnly = false, auto = true, backup = false, wake = true;
+    const string ProductName = "Screen Switcher";
+    const string LegacyName = "DeskSwitch";
+
+    static void ImportIfMissing(string destination)
+    {
+        string old = Path.Combine(Application.StartupPath, LegacyName + Path.GetExtension(destination));
+        if (!File.Exists(destination) && File.Exists(old))
+            File.Copy(old, destination);
+    }
+
+    static bool LegacyStartup(RegistryKey key)
+    {
+        string old = key.GetValue(LegacyName) as string;
+        return old != null && string.Equals(old.Trim('"'), Path.Combine(Application.StartupPath, LegacyName + ".exe"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void MigrateStartup()
+    {
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(run, true))
+            {
+                if (key == null || !LegacyStartup(key)) return;
+                if (key.GetValue(ProductName) == null)
+                    key.SetValue(ProductName, "\"" + Application.ExecutablePath + "\"");
+                key.DeleteValue(LegacyName, false);
+            }
+        }
+        catch (Exception e) { Log("Could not update sign-in entry: " + e.Message); }
+    }
+
     static void Load()
     {
         try
         {
+            ImportIfMissing(hardware);
+            ImportIfMissing(prefs);
             if (File.Exists(hardware))
             {
                 var dev = File.ReadAllLines(hardware);
@@ -424,7 +461,7 @@ class Switch
         last = DateTime.UtcNow.Ticks / 10000;
         due = last + (candidate == 0 ? 3500 : 1500);
         tries = 0;
-        tray.Text = "DeskSwitch - " + Name(candidate);
+        tray.Text = ProductName + " - " + Name(candidate);
         if (status != null && !status.IsDisposed)
             status.Text = Name(candidate);
     }
@@ -537,7 +574,7 @@ class Switch
             int count = Screens(code, false, Step.Capture);
             if (count < expected || previous.Count != count)
             {
-                MessageBox.Show(form, "Could not read every monitor's current input. No changes made. Try again in a moment.", "DeskSwitch");
+                MessageBox.Show(form, "Could not read every monitor's current input. No changes made. Try again in a moment.", ProductName);
                 return false;
             }
             if (previous.Values.Any(v => v != code))
@@ -562,7 +599,7 @@ class Switch
                         restored = Screens(code, false, Step.Restore, i == 0) == previous.Count;
                     }
                     if (!restored)
-                        MessageBox.Show(form, "Could not verify all inputs. Use the monitor controls if needed.", "DeskSwitch");
+                        MessageBox.Show(form, "Could not verify all inputs. Use the monitor controls if needed.", ProductName);
                 }
             }
             finally
@@ -611,7 +648,7 @@ class Switch
 
         form = new Form
         {
-            Text = "DeskSwitch",
+            Text = ProductName,
             Icon = appIcon,
             StartPosition = FormStartPosition.CenterScreen,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -624,7 +661,7 @@ class Switch
         var head = Add(form, new Panel(), "", 0, 0, 480, 76);
         head.BackColor = Color.FromArgb(5, 21, 55);
         Add(head, new PictureBox { Image = appIcon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, "", 18, 14, 48, 48);
-        Add(head, new Label { Font = new Font("Segoe UI", 13, FontStyle.Bold), ForeColor = Color.White }, "DeskSwitch", 78, 9, 300, 28);
+        Add(head, new Label { Font = new Font("Segoe UI", 13, FontStyle.Bold), ForeColor = Color.White }, ProductName, 78, 9, 300, 28);
         status = Add(head, new Label { ForeColor = Color.Cyan }, Name(Owner()), 79, 38, 370, 28);
         Add(form, new Label(), "This machine", 24, 104, 206, 26);
         Add(form, new Label(), "Other device", 248, 104, 206, 26);
@@ -636,7 +673,7 @@ class Switch
         try
         {
             using (var k = Registry.CurrentUser.OpenSubKey(run))
-                startup = k != null && k.GetValue("DeskSwitch") != null;
+                startup = k != null && (k.GetValue(ProductName) != null || LegacyStartup(k));
         }
         catch (System.Security.SecurityException)
         {
@@ -714,9 +751,10 @@ class Switch
                     using (var k = Registry.CurrentUser.CreateSubKey(run))
                     {
                         if (start.Checked)
-                            k.SetValue("DeskSwitch", "\"" + Application.ExecutablePath + "\"");
+                            k.SetValue(ProductName, "\"" + Application.ExecutablePath + "\"");
                         else
-                            k.DeleteValue("DeskSwitch", false);
+                            k.DeleteValue(ProductName, false);
+                        if (LegacyStartup(k)) k.DeleteValue(LegacyName, false);
                     }
                 }
 
@@ -744,7 +782,7 @@ class Switch
             if (args[0] == "test")
             {
                 int result = Screens(-2);
-                MessageBox.Show(result == 2 ? "Verified HDMI 1 and return to DisplayPort." : result == 1 ? "DisplayPort confirmed. HDMI 1 could not be verified. See Switch.log." : "Test incomplete. Select DisplayPort manually if needed. See Switch.log.", "Desk Switch");
+                MessageBox.Show(result == 2 ? "Verified HDMI 1 and return to DisplayPort." : result == 1 ? "DisplayPort confirmed. HDMI 1 could not be verified. See Switch.log." : "Test incomplete. Select DisplayPort manually if needed. See Switch.log.", ProductName);
             }
 
             if (args[0] == "probe")
@@ -761,10 +799,12 @@ class Switch
         }
 
         bool first;
+        // Share the lock with earlier versions to prevent competing monitor commands.
         using (var mutex = new Mutex(true, "DeskSwitch.AUS2722", out first))
         {
             if (!first)
                 return;
+            MigrateStartup();
             Application.EnableVisualStyles();
             using (appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
             using (var stream = typeof(Switch).Assembly.GetManifestResourceStream("Tray.ico"))

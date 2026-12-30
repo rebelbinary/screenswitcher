@@ -4,3 +4,4 @@ DeskSwitch.exe
 *.pdb
 *.devices
 .build/
+ScreenSwitcher.exe

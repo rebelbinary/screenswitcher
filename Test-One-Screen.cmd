@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0DeskSwitch.exe" test
+start "" "%~dp0ScreenSwitcher.exe" test
