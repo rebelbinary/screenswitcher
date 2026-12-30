@@ -3,3 +3,4 @@ DeskSwitch.exe
 *.ini
 *.pdb
 *.devices
+.build/

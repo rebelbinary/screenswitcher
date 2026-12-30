@@ -42,7 +42,7 @@ class Switch
         {
             Text = "Devices",
             StartPosition = FormStartPosition.CenterParent,
-            Icon = tray.Icon,
+            Icon = appIcon,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
@@ -362,6 +362,7 @@ class Switch
     static long due, last, check;
     static volatile bool resume;
     static NotifyIcon tray;
+    static Icon appIcon;
     static Form form;
     static Label status;
     static string Name(int n)
@@ -464,7 +465,7 @@ class Switch
         form = new Form
         {
             Text = "DeskSwitch",
-            Icon = tray.Icon,
+            Icon = appIcon,
             StartPosition = FormStartPosition.CenterScreen,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -475,7 +476,7 @@ class Switch
         };
         var head = Add(form, new Panel(), "", 0, 0, 480, 76);
         head.BackColor = Color.FromArgb(5, 21, 55);
-        Add(head, new PictureBox { Image = tray.Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, "", 18, 14, 48, 48);
+        Add(head, new PictureBox { Image = appIcon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, "", 18, 14, 48, 48);
         Add(head, new Label { Font = new Font("Segoe UI", 13, FontStyle.Bold), ForeColor = Color.White }, "DeskSwitch", 78, 9, 300, 28);
         status = Add(head, new Label { ForeColor = Color.Cyan }, Name(Owner()), 79, 38, 370, 28);
         Add(form, new Label(), "USB on PC", 24, 104, 206, 26);
@@ -601,9 +602,12 @@ class Switch
             if (!first)
                 return;
             Application.EnableVisualStyles();
+            using (appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+            using (var stream = typeof(Switch).Assembly.GetManifestResourceStream("Tray.ico"))
+            using (var trayIcon = new Icon(stream, SystemInformation.SmallIconSize))
             using (tray = new NotifyIcon())
             {
-                tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                tray.Icon = trayIcon;
                 var menu = new ContextMenuStrip();
                 menu.Items.Add("Settings...", null, delegate
                 {
@@ -662,4 +666,3 @@ class Switch
         }
     }
 }
-
