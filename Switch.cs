@@ -1,0 +1,662 @@
+using System;
+using System.IO;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using System.Threading;
+using System.Diagnostics;
+
+class Switch
+{
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Get_Device_ID_List_SizeW(out uint n, string filter, uint flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Get_Device_ID_ListW(string filter, char[] buf, uint n, uint flags);
+    static string usb = "VID_0BDA&PID_4A15,VID_2F68&PID_0082", monitors = "AUS2722";
+    static int expected = 2;
+    static string Clean(string value)
+    {
+        return value.ToUpperInvariant().Replace(" ", "");
+    }
+
+    static bool Valid(string value, bool device)
+    {
+        foreach (string id in value.Split(','))
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, device ? @"^VID_[0-9A-F]{4}&PID_[0-9A-F]{4}$" : @"^[A-Z0-9]{3}[0-9A-F]{4}$"))
+                return false;
+        return true;
+    }
+
+    static bool Match(string id)
+    {
+        foreach (string model in monitors.Split(','))
+            if (id.ToUpperInvariant().StartsWith(@"MONITOR\" + model + @"\"))
+                return true;
+        return false;
+    }
+
+    static void Hardware()
+    {
+        using (var d = new Form
+        {
+            Text = "Devices",
+            StartPosition = FormStartPosition.CenterParent,
+            Icon = tray.Icon,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            Font = form.Font,
+            BackColor = Color.White,
+            ClientSize = new Size(470, 330)
+        }
+
+        )
+        {
+            Add(d, new Label(), "Shared USB IDs, separated by commas", 20, 18, 430, 24);
+            var ids = Add(d, new TextBox(), usb, 20, 46, 430, 30);
+            Add(d, new Label(), "All present selects PC. All absent selects Mac. A partial match leaves the screens alone.", 20, 80, 430, 50);
+            Add(d, new Label(), "Monitor model IDs, separated by commas", 20, 144, 430, 26);
+            var models = Add(d, new TextBox(), monitors, 20, 172, 430, 30);
+            Add(d, new Label(), "Expected number of screens", 20, 218, 270, 26);
+            var count = Add(d, new NumericUpDown { Minimum = 1, Maximum = 16, Value = expected }, "", 345, 216, 105, 30);
+            Add(d, new Button(), "Save devices", 310, 270, 140, 36).Click += delegate
+            {
+                string u = Clean(ids.Text), m = Clean(models.Text);
+                if (!Valid(u, true) || !Valid(m, false))
+                {
+                    MessageBox.Show("Use USB IDs like VID_0BDA&PID_4A15 and model IDs like AUS2722.");
+                    return;
+                }
+
+                try
+                {
+                    File.WriteAllLines(hardware, new[] { u, m, count.Value.ToString() });
+                    usb = u;
+                    monitors = m;
+                    expected = (int)count.Value;
+                    d.Close();
+                    Sync();
+                    if (!auto)
+                        Cancel();
+                }
+                catch (Exception e)
+                {
+                    MessageBox.Show(e.Message);
+                }
+            };
+            d.ShowDialog(form);
+        }
+    }
+
+    static readonly string hardware = Path.ChangeExtension(Application.ExecutablePath, "devices");
+    static int Owner()
+    {
+        uint n;
+        if (CM_Get_Device_ID_List_SizeW(out n, "USB", 257) != 0)
+            return -1;
+        char[] b = new char[n];
+        if (CM_Get_Device_ID_ListW("USB", b, n, 257) != 0)
+            return -1;
+        string s = new string (b).ToUpperInvariant();
+        if (!s.Contains("ROOT_HUB"))
+            return -1;
+        int found = 0;
+        string[] ids = usb.Split(',');
+        foreach (string id in ids)
+            if (s.Contains(id))
+                found++;
+        return found == 0 ? 0 : found == ids.Length ? 1 : -1;
+    }
+
+    delegate bool Callback(IntPtr h, IntPtr dc, IntPtr rect, IntPtr data);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Info
+    {
+        public int size;
+        public Rectangle monitor, work;
+        public int flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string name;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Device
+    {
+        public int size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string label;
+        public int flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string id;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string key;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+    struct Physical
+    {
+        public IntPtr handle;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string label;
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, Callback cb, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetMonitorInfo(IntPtr h, ref Info i);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplayDevices(string name, int index, ref Device d, int flags);
+    [DllImport("dxva2.dll")]
+    static extern bool GetNumberOfPhysicalMonitorsFromHMONITOR(IntPtr h, out uint count);
+    [DllImport("dxva2.dll")]
+    static extern bool GetPhysicalMonitorsFromHMONITOR(IntPtr h, uint count, [Out] Physical[] p);
+    [DllImport("dxva2.dll")]
+    static extern bool DestroyPhysicalMonitor(IntPtr h);
+    [DllImport("dxva2.dll", SetLastError = true)]
+    static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr h, byte code, out uint type, out uint value, out uint max);
+    [DllImport("dxva2.dll", SetLastError = true)]
+    static extern bool SetVCPFeature(IntPtr h, byte code, uint value);
+    static string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Switch.log");
+    static void Log(string s)
+    {
+        Console.WriteLine(s);
+        try
+        {
+            File.AppendAllText(path, DateTime.Now.ToString("s") + " " + s + Environment.NewLine);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    static int Screens(int target, bool fallback = false)
+    {
+        int ok = 0;
+        var list = new System.Collections.Generic.List<Physical>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate (IntPtr h, IntPtr dc, IntPtr rect, IntPtr data)
+            {
+                Info i = new Info();
+                i.size = Marshal.SizeOf(i);
+                Device d = new Device();
+                d.size = Marshal.SizeOf(d);
+                uint count;
+                if (GetMonitorInfo(h, ref i) && EnumDisplayDevices(i.name, 0, ref d, 0))
+                {
+                    if (target < 0)
+                        Log(i.name + " " + d.id);
+                    if (Match(d.id) && GetNumberOfPhysicalMonitorsFromHMONITOR(h, out count) && count == 1)
+                    {
+                        Physical[] p = new Physical[1];
+                        if (GetPhysicalMonitorsFromHMONITOR(h, 1, p))
+                        {
+                            p[0].label = i.name;
+                            list.Add(p[0]);
+                        }
+                    }
+                }
+
+                return true;
+            }, IntPtr.Zero);
+            foreach (Physical p in list)
+            {
+                uint type, v, max, want = (uint)target;
+                bool read = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max);
+                string msg = p.label + " input " + (read ? v.ToString() : "unreadable");
+                if (target == -2)
+                {
+                    if (list.Count < 1 || !read || v != 15)
+                        return 0;
+                    bool hdmi = false, back = false;
+                    try
+                    {
+                        Thread.Sleep(150);
+                        bool sent = SetVCPFeature(p.handle, 96, 17);
+                        Log(sent ? "HDMI sent" : "HDMI error " + Marshal.GetLastWin32Error());
+                        Thread.Sleep(6000);
+                        hdmi = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) && v == 17;
+                        Log("HDMI confirmed: " + hdmi);
+                    }
+                    finally
+                    {
+                        Thread.Sleep(150);
+                        for (int j = 0; j < 3 && !back; j++)
+                        {
+                            bool sent = SetVCPFeature(p.handle, 96, 15);
+                            Log(sent ? "DP sent" : "DP error " + Marshal.GetLastWin32Error());
+                            Thread.Sleep(2500);
+                            back = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) && v == 15;
+                        }
+                    }
+
+                    Log("DP confirmed: " + back);
+                    return back ? (hdmi ? 2 : 1) : 0;
+                }
+
+                if (!fallback && target == 17 && check > 0 && accepted.Contains(p.label))
+                    continue;
+                if (fallback)
+                {
+                    if (!read || v == 17 || v == 18 || !accepted.Contains(p.label))
+                    {
+                        Log(msg + "; fallback skipped");
+                        continue;
+                    }
+
+                    Thread.Sleep(300);
+                    if (Owner() != 0 || !GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) || v == 17 || v == 18)
+                        continue;
+                    want = 18;
+                }
+
+                if (target >= 0 && (!read || v != want))
+                {
+                    Thread.Sleep(100);
+                    bool sent = SetVCPFeature(p.handle, 96, want);
+                    msg += " -> " + want + (sent ? " sent" : " error " + Marshal.GetLastWin32Error());
+                    if (sent && want == 17)
+                        accepted.Add(p.label);
+                }
+                else if (read)
+                {
+                    ok++;
+                    if (target == 17)
+                        accepted.Add(p.label);
+                }
+
+                Log(msg);
+            }
+
+            Log("Reachable monitor handles: " + list.Count);
+            return ok;
+        }
+        finally
+        {
+            foreach (Physical p in list)
+                DestroyPhysicalMonitor(p.handle);
+        }
+    }
+
+    static readonly System.Collections.Generic.HashSet<string> accepted = new System.Collections.Generic.HashSet<string>();
+    static readonly string[] ports =
+    {
+        "DisplayPort",
+        "HDMI 1",
+        "HDMI 2"
+    };
+    static readonly int[] codes =
+    {
+        15,
+        17,
+        18
+    };
+    const string run = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    static readonly string prefs = Path.ChangeExtension(Application.ExecutablePath, "ini");
+    static int pc = 0, mac = 1, delay = 10;
+    static bool auto = true, backup = false, wake = true;
+    static void Load()
+    {
+        try
+        {
+            if (File.Exists(hardware))
+            {
+                var dev = File.ReadAllLines(hardware);
+                int count;
+                if (dev.Length != 3 || !Valid(dev[0], true) || !Valid(dev[1], false) || !int.TryParse(dev[2], out count) || count < 1 || count > 16)
+                    throw new InvalidDataException("Invalid device configuration. Automatic switching disabled.");
+                usb = dev[0];
+                monitors = dev[1];
+                expected = count;
+            }
+
+            if (!File.Exists(prefs))
+                return;
+            var lines = File.ReadAllLines(prefs);
+            foreach (string line in lines)
+            {
+                var pair = line.Split('=');
+                int v;
+                if (pair.Length != 2 || !int.TryParse(pair[1], out v))
+                    continue;
+                switch (pair[0])
+                {
+                    case "PC":
+                        if (v >= 0 && v < 3)
+                            pc = v;
+                        break;
+                    case "Mac":
+                        if (v >= 0 && v < 3)
+                            mac = v;
+                        break;
+                    case "Delay":
+                        if (v >= 5 && v <= 60)
+                            delay = v;
+                        break;
+                    case "Auto":
+                        auto = v == 1;
+                        break;
+                    case "Fallback":
+                        backup = v == 1;
+                        break;
+                    case "Wake":
+                        wake = v == 1;
+                        break;
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            auto = false;
+            Log(e.Message);
+        }
+    }
+
+    static int candidate = -2, tries;
+    static long due, last, check;
+    static volatile bool resume;
+    static NotifyIcon tray;
+    static Form form;
+    static Label status;
+    static string Name(int n)
+    {
+        return n < 0 ? "Waiting for USB devices" : (n == 1 ? "PC  /  " : "Mac (inferred)  /  ") + ports[n == 1 ? pc : mac];
+    }
+
+    static void Cancel()
+    {
+        tries = 4;
+        check = 0;
+        accepted.Clear();
+    }
+
+    static void Sync()
+    {
+        Cancel();
+        candidate = Owner();
+        last = DateTime.UtcNow.Ticks / 10000;
+        due = last + (candidate == 0 ? 3500 : 1500);
+        tries = 0;
+        tray.Text = "DeskSwitch - " + Name(candidate);
+        if (status != null && !status.IsDisposed)
+            status.Text = Name(candidate);
+    }
+
+    static void Tick()
+    {
+        long now = DateTime.UtcNow.Ticks / 10000;
+        int owner = Owner();
+        bool power = resume || now - last > 15000;
+        resume = false;
+        last = now;
+        if (owner != candidate || (wake && power))
+        {
+            Sync();
+            if (!auto)
+                Cancel();
+            return;
+        }
+
+        if (owner < 0 || now < due)
+            return;
+        int input = codes[owner == 1 ? pc : mac];
+        if (check > 0 && now >= check)
+        {
+            Screens(17, true);
+            Cancel();
+            return;
+        }
+
+        if (tries >= 4)
+            return;
+        tries++;
+        Log(Name(owner) + " attempt " + tries);
+        bool watch = owner == 0 && input == 17 && backup;
+        if (Screens(input) >= expected || (watch && accepted.Count >= expected))
+            tries = 4;
+        if (watch && accepted.Count > 0 && check == 0)
+            check = now + delay * 1000;
+        due = now + 3000 * tries;
+        if (check > 0)
+            due = Math.Min(due, check);
+    }
+
+    static void Manual(int code)
+    {
+        Cancel();
+        Screens(code);
+    }
+
+    static T Add<T>(Control parent, T c, string text, int x, int y, int w, int h)
+        where T : Control
+    {
+        if (text.Length > 0)
+            c.Text = text;
+        c.SetBounds(x, y, w, h);
+        parent.Controls.Add(c);
+        return c;
+    }
+
+    static ComboBox Port(int x, int index)
+    {
+        var c = Add(form, new ComboBox(), "", x, 134, 208, 32);
+        c.DropDownStyle = ComboBoxStyle.DropDownList;
+        c.Items.AddRange(ports);
+        c.SelectedIndex = index;
+        return c;
+    }
+
+    static void Settings()
+    {
+        if (form != null && !form.IsDisposed)
+        {
+            form.WindowState = FormWindowState.Normal;
+            form.Activate();
+            return;
+        }
+
+        form = new Form
+        {
+            Text = "DeskSwitch",
+            Icon = tray.Icon,
+            StartPosition = FormStartPosition.CenterScreen,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            BackColor = Color.White,
+            ForeColor = Color.FromArgb(10, 30, 62),
+            Font = new Font("Segoe UI", 10),
+            ClientSize = new Size(480, 524)
+        };
+        var head = Add(form, new Panel(), "", 0, 0, 480, 76);
+        head.BackColor = Color.FromArgb(5, 21, 55);
+        Add(head, new PictureBox { Image = tray.Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, "", 18, 14, 48, 48);
+        Add(head, new Label { Font = new Font("Segoe UI", 13, FontStyle.Bold), ForeColor = Color.White }, "DeskSwitch", 78, 9, 300, 28);
+        status = Add(head, new Label { ForeColor = Color.Cyan }, Name(Owner()), 79, 38, 370, 28);
+        Add(form, new Label(), "USB on PC", 24, 104, 206, 26);
+        Add(form, new Label(), "USB on Mac", 248, 104, 206, 26);
+        var a = Port(24, pc);
+        var b = Port(248, mac);
+        var follow = Add(form, new CheckBox { Checked = auto }, "Follow the USB switch automatically", 24, 184, 430, 28);
+        var onWake = Add(form, new CheckBox { Checked = wake }, "Sync again on wake and unlock", 24, 216, 430, 28);
+        bool startup = false, canStart = true;
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(run))
+                startup = k != null && k.GetValue("DeskSwitch") != null;
+        }
+        catch (System.Security.SecurityException)
+        {
+            canStart = false;
+        }
+
+        var start = Add(form, new CheckBox { Enabled = canStart, Checked = startup }, "Start at Windows sign-in", 24, 248, 430, 28);
+        var fb = Add(form, new CheckBox { Checked = backup }, "Try HDMI 2 if Mac leaves HDMI 1 after", 24, 298, 292, 30);
+        var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 299, 65, 30);
+        Add(form, new Label(), "sec", 394, 302, 60, 26);
+        Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 337, 432, 60);
+        Action refresh = delegate
+        {
+            fb.Enabled = b.SelectedIndex == 1;
+            wait.Enabled = fb.Enabled && fb.Checked;
+            onWake.Enabled = follow.Checked;
+        };
+        b.SelectedIndexChanged += delegate
+        {
+            refresh();
+        };
+        fb.CheckedChanged += delegate
+        {
+            refresh();
+        };
+        follow.CheckedChanged += delegate
+        {
+            refresh();
+        };
+        refresh();
+        Add(form, new Label(), "Switch both screens now", 24, 394, 430, 26);
+        for (int i = 0; i < 3; i++)
+        {
+            int code = codes[i];
+            Add(form, new Button(), ports[i], 24 + 148 * i, 421, 136, 32).Click += delegate
+            {
+                Manual(code);
+            };
+        }
+
+        Add(form, new Button(), "Cancel", 220, 476, 98, 34).Click += delegate
+        {
+            form.Close();
+        };
+        Add(form, new Button(), "Devices...", 24, 476, 110, 34).Click += delegate
+        {
+            Hardware();
+        };
+        var save = Add(form, new Button { BackColor = head.BackColor, ForeColor = Color.White, FlatStyle = FlatStyle.Flat }, "Save", 328, 476, 128, 34);
+        save.Click += delegate
+        {
+            try
+            {
+                if (start.Checked || startup)
+                {
+                    using (var k = Registry.CurrentUser.CreateSubKey(run))
+                    {
+                        if (start.Checked)
+                            k.SetValue("DeskSwitch", "\"" + Application.ExecutablePath + "\"");
+                        else
+                            k.DeleteValue("DeskSwitch", false);
+                    }
+                }
+
+                File.WriteAllLines(prefs, new[] { "PC=" + a.SelectedIndex, "Mac=" + b.SelectedIndex, "Auto=" + Convert.ToInt32(follow.Checked), "Wake=" + Convert.ToInt32(onWake.Checked), "Fallback=" + Convert.ToInt32(fb.Checked), "Delay=" + wait.Value });
+                Load();
+                form.Close();
+                Sync();
+                if (!auto)
+                    Cancel();
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(e.Message, "Could not save settings");
+            }
+        };
+        form.Show();
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        Load();
+        if (args.Length > 0)
+        {
+            if (args[0] == "test")
+            {
+                int result = Screens(-2);
+                MessageBox.Show(result == 2 ? "Verified HDMI 1 and return to DisplayPort." : result == 1 ? "DisplayPort confirmed. HDMI 1 could not be verified. See Switch.log." : "Test incomplete. Select DisplayPort manually if needed. See Switch.log.", "Desk Switch");
+            }
+
+            if (args[0] == "probe")
+            {
+                Log(Name(Owner()));
+                Screens(-1);
+            }
+
+            if (args[0] == "pc")
+                Screens(codes[pc]);
+            if (args[0] == "mac")
+                Screens(codes[mac]);
+            return;
+        }
+
+        bool first;
+        using (var mutex = new Mutex(true, "DeskSwitch.AUS2722", out first))
+        {
+            if (!first)
+                return;
+            Application.EnableVisualStyles();
+            using (tray = new NotifyIcon())
+            {
+                tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                var menu = new ContextMenuStrip();
+                menu.Items.Add("Settings...", null, delegate
+                {
+                    Settings();
+                });
+                tray.DoubleClick += delegate
+                {
+                    Settings();
+                };
+                menu.Items.Add("Sync with USB now", null, delegate
+                {
+                    Sync();
+                }).ToolTipText = "Reapply the input assigned to the current USB owner.";
+                menu.Items.Add(new ToolStripSeparator());
+                for (int i = 0; i < 3; i++)
+                {
+                    int code = codes[i];
+                    menu.Items.Add("Select " + ports[i], null, delegate
+                    {
+                        Manual(code);
+                    });
+                }
+
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Check devices and open log", null, delegate
+                {
+                    Log(Name(Owner()));
+                    Screens(-1);
+                    Process.Start("notepad.exe", "\"" + path + "\"");
+                });
+                menu.Items.Add("Exit", null, delegate
+                {
+                    Application.Exit();
+                });
+                tray.ContextMenuStrip = menu;
+                tray.Visible = true;
+                SystemEvents.PowerModeChanged += delegate (object sender, PowerModeChangedEventArgs e)
+                {
+                    if (e.Mode == PowerModes.Resume)
+                        resume = true;
+                };
+                SystemEvents.SessionSwitch += delegate (object sender, SessionSwitchEventArgs e)
+                {
+                    if (e.Reason == SessionSwitchReason.SessionUnlock)
+                        resume = true;
+                };
+                var timer = new System.Windows.Forms.Timer();
+                timer.Interval = 500;
+                timer.Tick += delegate
+                {
+                    Tick();
+                };
+                timer.Start();
+                Application.Run();
+            }
+        }
+    }
+}

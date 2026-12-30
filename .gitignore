@@ -1,0 +1,5 @@
+DeskSwitch.exe
+*.log
+*.ini
+*.pdb
+*.devices
