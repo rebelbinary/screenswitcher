@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using System.Drawing;
@@ -55,7 +56,7 @@ class Switch
         {
             Add(d, new Label(), "Shared USB IDs, separated by commas", 20, 18, 430, 24);
             var ids = Add(d, new TextBox(), usb, 20, 46, 430, 30);
-            Add(d, new Label(), "All present selects PC. All absent selects Mac. A partial match leaves the screens alone.", 20, 80, 430, 50);
+            Add(d, new Label(), "All connected selects this machine. None connected selects the other device. Partial matches do nothing.", 20, 80, 430, 50);
             Add(d, new Label(), "Monitor model IDs, separated by commas", 20, 144, 430, 26);
             var models = Add(d, new TextBox(), monitors, 20, 172, 430, 30);
             Add(d, new Label(), "Expected number of screens", 20, 218, 270, 26);
@@ -175,7 +176,7 @@ class Switch
         }
     }
 
-    static int Screens(int target, bool fallback = false)
+    static int Screens(int target, bool fallback = false, Step step = Step.Normal, bool firstRestore = false)
     {
         int ok = 0;
         var list = new System.Collections.Generic.List<Physical>();
@@ -197,7 +198,7 @@ class Switch
                         Physical[] p = new Physical[1];
                         if (GetPhysicalMonitorsFromHMONITOR(h, 1, p))
                         {
-                            p[0].label = i.name;
+                            p[0].label = step == Step.Normal ? i.name : d.id;
                             list.Add(p[0]);
                         }
                     }
@@ -210,6 +211,37 @@ class Switch
                 uint type, v, max, want = (uint)target;
                 bool read = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max);
                 string msg = p.label + " input " + (read ? v.ToString() : "unreadable");
+                if (step == Step.Capture)
+                {
+                    if (!read || v == 0 || v > 255 || previous.ContainsKey(p.label)) return -1;
+                    previous.Add(p.label, v);
+                    ok++;
+                    continue;
+                }
+                if (step != Step.Normal)
+                {
+                    uint original;
+                    if (!previous.TryGetValue(p.label, out original)) continue;
+                    if (step == Step.Restore) want = original;
+                    if (read && v == want && step != Step.Restore)
+                    {
+                        ok++;
+                        continue;
+                    }
+                    // Always send the first restore, even if the monitor still reports
+                    // the old input while processing the initial switch.
+                    if (step == Step.Restore && read && v == want && !firstRestore)
+                    {
+                        ok++;
+                        continue;
+                    }
+                    Thread.Sleep(100);
+                    bool changed = SetVCPFeature(p.handle, 96, want);
+                    Log(msg + " " + step + " -> " + want + (changed ? " sent" : " failed"));
+                    if (step == Step.Apply && changed) ok++;
+                    continue;
+                }
+
                 if (target == -2)
                 {
                     if (list.Count < 1 || !read || v != 15)
@@ -367,7 +399,7 @@ class Switch
     static Label status;
     static string Name(int n)
     {
-        return n < 0 ? "Waiting for USB devices" : (n == 1 ? "PC  /  " : "Mac (inferred)  /  ") + ports[n == 1 ? pc : mac];
+        return n < 0 ? "Waiting for USB devices" : (n == 1 ? "This machine  /  " : "Other device (inferred)  /  ") + ports[n == 1 ? pc : mac];
     }
 
     static void Cancel()
@@ -391,6 +423,7 @@ class Switch
 
     static void Tick()
     {
+        if (previewing) return;
         long now = DateTime.UtcNow.Ticks / 10000;
         int owner = Owner();
         bool power = resume || now - last > 15000;
@@ -427,6 +460,112 @@ class Switch
         if (check > 0)
             due = Math.Min(due, check);
     }
+
+    // Only reserve Escape while the user is trying a new input.
+    sealed class InputPrompt : Form
+    {
+        [DllImport("user32.dll")]
+        static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")]
+        static extern bool UnregisterHotKey(IntPtr window, int id);
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0312 && m.WParam.ToInt32() == 1)
+            {
+                DialogResult = DialogResult.Cancel;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public bool Confirm(Form owner)
+        {
+            Text = "Keep this input?";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            Font = owner.Font;
+            Icon = owner.Icon;
+            ClientSize = new Size(410, 146);
+            var message = Add(this, new Label(), "", 18, 16, 378, 70);
+            CancelButton = Add(this, new Button { DialogResult = DialogResult.Cancel },
+                "Restore (Esc)", 110, 96, 138, 34);
+            Add(this, new Button { DialogResult = DialogResult.OK }, "Keep input", 256, 96, 136, 34);
+            using (var timer = new System.Windows.Forms.Timer { Interval = 200 })
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(15);
+                Action update = delegate
+                {
+                    int seconds = (int)Math.Ceiling((deadline - DateTime.UtcNow).TotalSeconds);
+                    if (seconds <= 0) DialogResult = DialogResult.Cancel;
+                    else message.Text = "Press Esc to restore the previous inputs.\r\nRestoring automatically in " + seconds + " seconds.";
+                };
+                timer.Tick += delegate { update(); };
+                update();
+                timer.Start();
+                IntPtr window = Handle;
+                bool registered = RegisterHotKey(window, 1, 0x4000, (uint)Keys.Escape);
+                try { return ShowDialog(owner) == DialogResult.OK; }
+                finally { if (registered) UnregisterHotKey(window, 1); }
+            }
+        }
+    }
+
+    enum Step { Normal, Capture, Apply, Restore }
+    static readonly System.Collections.Generic.Dictionary<string, uint> previous =
+        new System.Collections.Generic.Dictionary<string, uint>();
+    static bool previewing;
+
+    static bool Preview(int code)
+    {
+        if (previewing) return false;
+        previewing = true;
+        Cancel();
+        previous.Clear();
+        bool attempted = false, keep = false;
+        try
+        {
+            int count = Screens(code, false, Step.Capture);
+            if (count < expected || previous.Count != count)
+            {
+                MessageBox.Show(form, "Could not read every monitor's current input. No changes made. Try again in a moment.", "DeskSwitch");
+                return false;
+            }
+            if (previous.Values.Any(v => v != code))
+            {
+                attempted = true;
+                if (Screens(code, false, Step.Apply) != count) return false;
+                using (var prompt = new InputPrompt()) keep = prompt.Confirm(form);
+                return keep;
+            }
+            return true;
+        }
+        finally
+        {
+            try
+            {
+                if (attempted && !keep)
+                {
+                    bool restored = false;
+                    for (int i = 0; i < 4 && !restored; i++)
+                    {
+                        if (i > 0) Thread.Sleep(1400);
+                        restored = Screens(code, false, Step.Restore, i == 0) == previous.Count;
+                    }
+                    if (!restored)
+                        MessageBox.Show(form, "Could not verify all inputs. Use the monitor controls if needed.", "DeskSwitch");
+                }
+            }
+            finally
+            {
+                previous.Clear();
+                previewing = false;
+                last = DateTime.UtcNow.Ticks / 10000;
+            }
+        }
+    }
+
 
     static void Manual(int code)
     {
@@ -479,8 +618,8 @@ class Switch
         Add(head, new PictureBox { Image = appIcon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom }, "", 18, 14, 48, 48);
         Add(head, new Label { Font = new Font("Segoe UI", 13, FontStyle.Bold), ForeColor = Color.White }, "DeskSwitch", 78, 9, 300, 28);
         status = Add(head, new Label { ForeColor = Color.Cyan }, Name(Owner()), 79, 38, 370, 28);
-        Add(form, new Label(), "USB on PC", 24, 104, 206, 26);
-        Add(form, new Label(), "USB on Mac", 248, 104, 206, 26);
+        Add(form, new Label(), "This machine", 24, 104, 206, 26);
+        Add(form, new Label(), "Other device", 248, 104, 206, 26);
         var a = Port(24, pc);
         var b = Port(248, mac);
         var follow = Add(form, new CheckBox { Checked = auto }, "Follow the USB switch automatically", 24, 184, 430, 28);
@@ -497,8 +636,8 @@ class Switch
         }
 
         var start = Add(form, new CheckBox { Enabled = canStart, Checked = startup }, "Start at Windows sign-in", 24, 248, 430, 28);
-        var local = Add(form, new CheckBox { Checked = localOnly }, "Only select PC when USB arrives (Mac companion)", 24, 277, 432, 28);
-        var fb = Add(form, new CheckBox { Checked = backup }, "Try HDMI 2 if Mac leaves HDMI 1 after", 24, 311, 292, 30);
+        var local = Add(form, new CheckBox { Checked = localOnly }, "Only switch when USB connects to this machine", 24, 277, 432, 28);
+        var fb = Add(form, new CheckBox { Checked = backup }, "If HDMI 1 changes, try HDMI 2 after", 24, 311, 292, 30);
         var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 312, 65, 30);
         Add(form, new Label(), "sec", 394, 315, 60, 26);
         Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 346, 432, 60);
@@ -522,13 +661,13 @@ class Switch
             refresh();
         };
         refresh();
-        Add(form, new Label(), "Switch both screens now", 24, 394, 430, 26);
+        Add(form, new Label(), "Preview input (Esc to restore)", 24, 394, 430, 26);
         for (int i = 0; i < 3; i++)
         {
             int code = codes[i];
             Add(form, new Button(), ports[i], 24 + 148 * i, 421, 136, 32).Click += delegate
             {
-                Manual(code);
+                Preview(code);
             };
         }
 
@@ -545,6 +684,12 @@ class Switch
         {
             try
             {
+                int owner = Owner();
+                if (follow.Checked && (owner == 1 || (owner == 0 && !local.Checked)))
+                {
+                    int selected = owner == 1 ? a.SelectedIndex : b.SelectedIndex;
+                    if (selected != (owner == 1 ? pc : mac) && !Preview(codes[selected])) return;
+                }
                 if (start.Checked || startup)
                 {
                     using (var k = Registry.CurrentUser.CreateSubKey(run))
@@ -589,9 +734,9 @@ class Switch
                 Screens(-1);
             }
 
-            if (args[0] == "pc")
+            if (args[0] == "this" || args[0] == "pc")
                 Screens(codes[pc]);
-            if (args[0] == "mac")
+            if (args[0] == "other" || args[0] == "mac")
                 Screens(codes[mac]);
             return;
         }

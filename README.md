@@ -1,24 +1,24 @@
 # DeskSwitch
 
-A Windows tray app that switches monitor inputs when you move a USB switch between two computers. Only the Windows PC runs the app. The second computer can run any OS.
+A Windows tray app that switches monitor inputs when you move a USB switch between two devices. Only the Windows PC runs the app. The other device can be any video source. Windows infers ownership from USB presence.
 
 ## Quick start
 
 1. On 64-bit Windows 10 or 11 with .NET Framework 4.8, clone or download this repository into a writable folder. Run **build.cmd** to create **DeskSwitch.exe**. No separate SDK is needed. Exit any older copy before rebuilding or launching.
 2. Enable **DDC/CI** in each monitor's settings if the option exists. Connect both computers and put the USB switch on the Windows side.
 3. The defaults target the setup below. **For different hardware, configure the IDs before first launch** using the instructions below.
-4. Run **DeskSwitch.exe**. Look in the tray overflow if the icon is hidden. Double-click it for **Settings**. Choose the input for each computer and click **Save**. With automatic switching enabled, saving triggers a sync.
-5. Test switching in both directions with both computers awake. Keep the monitor controls accessible in case you need to select the PC input manually. Once everything works, enable **Start at Windows sign-in**. Keep the executable in the same folder.
+4. Run **DeskSwitch.exe**. Look in the tray overflow if the icon is hidden. Double-click it for **Settings**. Choose the input for **This machine** and **Other device** and click **Save**. With automatic switching enabled, saving triggers a sync.
+5. Test switching in both directions with both devices awake. Keep the monitor controls accessible in case you need to select the PC input manually. Once everything works, enable **Start at Windows sign-in**. Keep the executable in the same folder.
 
 ## Default setup
 
 | Component | Default |
 | --- | --- |
-| USB switch | BENFEI USB 3.0, two computers |
+| USB switch | BENFEI USB 3.0, two devices |
 | Shared devices | Fosi Audio K5 Pro and DURGOD Taurus K320 |
 | Displays | Two ASUS VG27AQ, Windows model ID AUS2722 |
-| PC | DisplayPort on both monitors |
-| MacBook Pro | Dock to HDMI 1 on both monitors |
+| This machine | DisplayPort on both monitors |
+| Other device | HDMI 1 on both monitors |
 
 ## Other switches and displays
 
@@ -42,11 +42,13 @@ You can change these later under **Settings → Devices**. Saving devices applie
 
 ## Controls
 
+- **Preview input** in Settings saves each monitor’s current input before switching. Press **Esc** to restore the previous inputs or choose **Keep input** to stay on the new source. Without confirmation the app attempts to restore after 15 seconds. The same preview applies when saving a changed assignment for the active device with automatic switching enabled. Keep the keyboard connected to Windows to use Esc. If a monitor stops accepting DDC/CI commands, use its physical controls. Tray shortcuts still switch directly.
+
 - **Sync with USB now** reads the devices again, waits for them to settle, then applies the assigned input once, even with automatic switching paused. It cannot move the physical USB switch or wake a sleeping computer.
 - **Select DisplayPort / HDMI 1 / HDMI 2** sends a manual command to all matching monitors. The next automatic sync can override it. Disable automatic switching for a persistent override.
-- **Follow the USB switch automatically** checks every half second. All tracked devices present means PC (1.5 second delay). All absent means Mac (3.5 second delay). A partial match leaves the inputs alone. Unplugging all tracked devices also looks like switching to the Mac.
-- **Sync again on wake and unlock** rechecks USB ownership even if it never changed. For example, if the screens moved to the Mac during PC sleep but USB stayed on the PC, waking Windows requests DisplayPort again. No switching commands run while Windows sleeps.
-- **HDMI 2 fallback** is off by default. With the Mac assigned HDMI 1, enable it and choose 5–60 seconds. After an automatic or tray sync requests HDMI 1, the app checks each reachable display once. If the request succeeded or HDMI 1 was observed, and two subsequent readings show a different non-HDMI-2 input, it tries HDMI 2 while USB is still away. It skips unreadable monitors. A monitor that keeps reporting HDMI 1 with a blank picture will stay there. Use the manual HDMI 2 shortcut in that case. Disable fallback if the monitor's own automatic source selection conflicts with it.
+- **Follow the USB switch automatically** checks every half second. All tracked devices present means this machine (1.5 second delay). All absent means the other device (3.5 second delay). A partial match leaves the inputs alone. Unplugging all tracked devices also looks like switching to the other device.
+- **Sync again on wake and unlock** rechecks USB ownership even if it never changed. For example, if the screens moved to the other device during PC sleep but USB stayed on the PC, waking Windows requests DisplayPort again. No switching commands run while Windows sleeps.
+- **HDMI 2 fallback** is off by default. With the other device assigned HDMI 1, enable it and choose 5–60 seconds. After an automatic or tray sync requests HDMI 1, the app checks each reachable display once. If the request succeeded or HDMI 1 was observed, and two subsequent readings show a different non-HDMI-2 input, it tries HDMI 2 while USB is still away. It skips unreadable monitors. A monitor that keeps reporting HDMI 1 with a blank picture will stay there. Use the manual HDMI 2 shortcut in that case. Disable fallback if the monitor's own automatic source selection conflicts with it.
 
 ## Compatibility and troubleshooting
 
@@ -55,13 +57,11 @@ You can change these later under **Settings → Devices**. Saving devices applie
 - There is no reliable video signal detector here. The tested displays reported input selection but did not provide frequency readings in the probe. The app does not continuously scan ports or provide different assignments per monitor.
 - **Check devices and open log** lists detected displays, input values and command errors. A sent command is not proof of a visible picture. If USB ownership is unexpected, check the IDs with the switch on each side. Check the log for access errors if Windows blocks settings or control.
 - **Test-One-Screen.cmd** is optional. Exit the tray app first. With the first matching monitor on DisplayPort, this requests HDMI 1 for six seconds and attempts to restore DisplayPort. The test uses fixed ports regardless of preferences. Restore the input manually if necessary.
-- Command line arguments **pc** and **mac** request the configured input once. **probe** only reads devices. **test** runs the one-screen test.
+- Command line arguments **this** and **other** (legacy aliases **pc** and **mac**) request the configured input once. **probe** only reads devices. **test** runs the one-screen test.
 - To remove DeskSwitch, uncheck startup, save, exit the tray app and delete the app folder.
 
 The implementation uses the Windows [physical monitor API](https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-setvcpfeature).
 
 ## Using a second controller
 
-Leave **Only select PC when USB arrives** off for the standard Windows-only setup. Enable it if a separate Mac utility takes responsibility for HDMI. In that mode Windows only requests its own input on USB arrival, startup, wake, unlock or sync while the devices are present. Losing USB cancels pending work. The Mac utility should follow the same rule in reverse. Explicit manual commands still work.
-
-There is no Mac app bundled here. A future companion would need to observe USB arrival and wake, then select HDMI through the dock. Verify DDC/CI on each output first. Without a working Mac controller, enabling this mode leaves the Mac input selection to you.
+Leave **Only switch when USB connects to this machine** off for normal operation. Enable it if the other device controls its own input. Each controller should select its own source only when it has USB. Without a second controller, you will need to select the other input manually in this mode.
