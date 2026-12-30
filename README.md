@@ -1,32 +1,50 @@
 # DeskSwitch
 
-A Windows tray app that switches monitor inputs when you move a USB switch between two devices. Only the Windows PC runs the app. The other device can be any video source. Windows infers ownership from USB presence.
+**Switch your monitors with the same button you use for your keyboard and mouse.**
 
-## Quick start
+DeskSwitch runs in the Windows system tray. When your USB switch moves the shared devices to another machine, DeskSwitch asks every matching monitor to change inputs over DDC/CI. Only the Windows machine needs the app.
 
-1. On 64-bit Windows 10 or 11 with .NET Framework 4.8, clone or download this repository into a writable folder. Run **build.cmd** to create **DeskSwitch.exe**. No separate SDK is needed. Exit any older copy before rebuilding or launching.
-2. Enable **DDC/CI** in each monitor's settings if the option exists. Connect both computers and put the USB switch on the Windows side.
-3. The defaults target the setup below. **For different hardware, configure the IDs before first launch** using the instructions below.
-4. Run **DeskSwitch.exe**. Look in the tray overflow if the icon is hidden. Double-click it for **Settings**. Choose the input for **This machine** and **Other device** and click **Save**. With automatic switching enabled, saving triggers a sync.
-5. Test switching in both directions with both devices awake. Keep the monitor controls accessible in case you need to select the PC input manually. Once everything works, enable **Start at Windows sign-in**. Keep the executable in the same folder.
+For example, connect a desktop to DisplayPort and a laptop dock to HDMI 1 on both monitors. Press the USB switch once to move the keyboard, mouse and screens to the laptop. Press it again to return to the desktop.
 
-## Default setup
+[Get started](#get-started) · [Configure devices](#configure-devices) · [Controls](#controls) · [Troubleshooting](#troubleshooting)
 
-| Component | Default |
+<p align="center">
+  <img src="docs/images/settings.png" width="486" alt="DeskSwitch Settings with DisplayPort assigned to This machine, HDMI 1 assigned to Other device, and automatic switching and wake sync enabled">
+</p>
+
+## Will it work with my setup?
+
+| Component | What you need |
 | --- | --- |
-| USB switch | BENFEI USB 3.0, two devices |
-| Shared devices | Fosi Audio K5 Pro and DURGOD Taurus K320 |
-| Displays | Two ASUS VG27AQ, Windows model ID AUS2722 |
-| This machine | DisplayPort on both monitors |
-| Other device | HDMI 1 on both monitors |
+| Windows host | 64-bit Windows 10 or 11 with .NET Framework 4.8. Keep Windows awake for automatic switching. |
+| USB switch | At least one shared device that disconnects from Windows when you press the switch. A KVM that emulates a permanent keyboard may still work with a pass-through USB device. |
+| Monitors | DDC/CI input selection over the Windows video connection, including while the other source is displayed. Brightness control alone doesn’t prove input switching works. |
+| Video connections | DisplayPort, HDMI 1 or HDMI 2. Use the same port assignments across all matching screens. |
 
-## Other switches and displays
+The defaults reflect a BENFEI USB 3.0 switch, a Fosi Audio K5 Pro DAC, a DURGOD Taurus K320 keyboard and two ASUS VG27AQ monitors. You can change the device IDs for other hardware.
 
-The switch brand does not matter if switching **removes the tracked devices from Windows** and reconnects them when you switch back. A KVM that emulates a permanently connected keyboard may still work if you track a pass-through device such as a DAC. USB devices with the same vendor and product IDs are indistinguishable.
+## Get started
 
-Use Device Manager → device Properties → Details → Hardware Ids. For USB devices copy just the VID and PID portion. For displays look under Monitors and take the model after MONITOR\. To see display IDs without changing inputs, run **DeskSwitch.exe probe** from a terminal and open **Switch.log**.
+1. [Download the source ZIP](https://github.com/rebelbinary/screenSwitch/archive/refs/heads/main.zip) and extract it to a writable folder, or clone the repository.
+2. Run [build.cmd](build.cmd) to create **DeskSwitch.exe**. It uses the Windows .NET Framework C# compiler. No Visual Studio or NuGet packages are required.
+3. Enable **DDC/CI** on each monitor if it has that setting. Turn on both video sources and switch USB to Windows.
+4. **Using different hardware?** [Configure devices](#configure-devices) before launching. Starting the app with the wrong USB IDs can make it think the other device has control.
+5. Launch **DeskSwitch.exe** and double-click its tray icon. Check the hidden icons menu if necessary. Choose **This machine** and **Other device**, then click **Save**.
+6. Try both directions with the physical switch. Once everything works, enable **Start at Windows sign-in** and save again.
 
-Before first launch on different hardware, create **DeskSwitch.devices** beside the executable as a plain text file with three lines. The example below contains the defaults. Replace them with your own values.
+### Try an input safely
+
+Use the **Preview input** buttons in Settings while the keyboard is connected to Windows. DeskSwitch reads each monitor’s current input before switching. Choose **Keep input** to stay there, or press **Esc** to go back. If you do nothing, DeskSwitch attempts to restore each previous input after 15 seconds.
+
+<img src="docs/images/preview.png" width="416" alt="Keep this input dialog with a 15-second countdown, Restore (Esc) and Keep input buttons">
+
+Saving a changed assignment for the active device also uses this preview when automatic switching is enabled. Keep the physical monitor controls within reach during setup. If the display stops accepting commands, software cannot switch it back.
+
+## Configure devices
+
+In **Device Manager**, open a shared device’s **Properties → Details → Hardware Ids**. Copy only the part that looks like `VID_0BDA&PID_4A15`. Under **Monitors**, find the model code following `MONITOR\`, such as `AUS2722`. To list display IDs without changing inputs, run `.\DeskSwitch.exe probe` in PowerShell and open `Switch.log`.
+
+For first launch, create a plain text file named **DeskSwitch.devices** alongside the executable. Replace the three lines below with your own values.
 
 ```text
 VID_0BDA&PID_4A15,VID_2F68&PID_0082
@@ -34,34 +52,58 @@ AUS2722
 2
 ```
 
-1. One or more USB IDs, comma-separated. Pick devices that move with the switch.
-2. Allowed monitor model IDs, comma-separated. Every matching display receives the same input selection, including identical models.
-3. Expected number of screens (1–16). This controls retries, not which screens are selected.
+1. **Shared USB IDs** — one or more comma-separated IDs. Choose devices that move together. Identical vendor and product IDs count as the same device.
+2. **Monitor model IDs** — comma-separated models to control. Every matching monitor receives the same input command.
+3. **Expected screen count** — a number from 1 to 16 used for retries and preview checks. It doesn’t limit how many matching screens receive commands.
 
-You can change these later under **Settings → Devices**. Saving devices applies them immediately. The remaining preferences live in **DeskSwitch.ini**. Settings and logs stay local.
+Later, use **Settings → Devices**. Saving here applies the new device list immediately.
+
+<img src="docs/images/devices.png" width="476" alt="Devices dialog showing two shared USB IDs, monitor model AUS2722 and two expected screens">
 
 ## Controls
 
-- **Preview input** in Settings saves each monitor’s current input before switching. Press **Esc** to restore the previous inputs or choose **Keep input** to stay on the new source. Without confirmation the app attempts to restore after 15 seconds. The same preview applies when saving a changed assignment for the active device with automatic switching enabled. Keep the keyboard connected to Windows to use Esc. If a monitor stops accepting DDC/CI commands, use its physical controls. Tray shortcuts still switch directly.
+<img src="docs/images/tray.png" width="176" alt="Tray menu with Settings, Sync with USB now, three direct input shortcuts and Exit">
 
-- **Sync with USB now** reads the devices again, waits for them to settle, then applies the assigned input once, even with automatic switching paused. It cannot move the physical USB switch or wake a sleeping computer.
-- **Select DisplayPort / HDMI 1 / HDMI 2** sends a manual command to all matching monitors. The next automatic sync can override it. Disable automatic switching for a persistent override.
-- **Follow the USB switch automatically** checks every half second. All tracked devices present means this machine (1.5 second delay). All absent means the other device (3.5 second delay). A partial match leaves the inputs alone. Unplugging all tracked devices also looks like switching to the other device.
-- **Sync again on wake and unlock** rechecks USB ownership even if it never changed. For example, if the screens moved to the other device during PC sleep but USB stayed on the PC, waking Windows requests DisplayPort again. No switching commands run while Windows sleeps.
-- **Input fallback** is off by default. The checkbox follows **Other device** and offers the port assigned to neither device. For example, with this machine on DisplayPort and the other device on HDMI 2, the fallback is HDMI 1. It is disabled if both assignments match or local-only mode is on. After a sync to the other device, DeskSwitch waits 5–60 seconds and checks each reachable monitor once. It tries the spare port only if the primary input was observed or the request succeeded, two readings show neither the primary nor the spare input, and USB is still away. A blank screen that still reports the primary input needs a manual tray shortcut.
+| Action | What happens |
+| --- | --- |
+| **Sync with USB now** | Rechecks the shared devices and applies the current assignment once, even with automatic switching paused. It cannot move the physical switch or wake a computer. |
+| **Select DisplayPort / HDMI 1 / HDMI 2** | Changes all matching screens immediately, without a preview. The next sync can override this choice. |
+| **Follow the USB switch automatically** | Checks every half second. All tracked devices present selects this machine after 1.5 seconds. All absent selects the other device after 3.5 seconds. A partial match leaves the screens alone. |
+| **Sync again on wake and unlock** | Restores the correct input if the screens changed while Windows slept, even if the USB switch never moved. |
+| **Only switch when USB connects to this machine** | Lets a second controller handle the other device. Each controller should only select its own input when it receives USB. Leave this off for a single Windows controller. |
 
-## Compatibility and troubleshooting
+### Optional input fallback
 
-- The display and graphics connection must support DDC/CI input selection (MCCS VCP 0x60). The app assumes DisplayPort 1 = 15, HDMI 1 = 17 and HDMI 2 = 18. Brightness control alone does not establish compatibility. Other model IDs and input codes have not been verified on the default setup.
-- The PC needs to retain access to the monitor while the other computer is displayed. Some docks, adapters, KVMs and monitors block commands or disconnect the inactive input. Try a direct cable. A monitor that disappears from Windows entirely cannot be controlled until it reconnects. Mirrored configurations with multiple physical displays per Windows monitor handle are skipped.
-- There is no reliable video signal detector here. The tested displays reported input selection but did not provide frequency readings in the probe. The app does not continuously scan ports or provide different assignments per monitor.
-- Run **DeskSwitch.exe probe** to record detected displays and input values in **Switch.log**. The same file records command errors. A sent command is not proof of a visible picture. If USB ownership is unexpected, check the IDs with the switch on each side. Check the log for access errors if Windows blocks settings or control.
-- **Test-One-Screen.cmd** is optional. Exit the tray app first. With the first matching monitor on DisplayPort, this requests HDMI 1 for six seconds and attempts to restore DisplayPort. The test uses fixed ports regardless of preferences. Restore the input manually if necessary.
-- Command line arguments **this** and **other** (legacy aliases **pc** and **mac**) request the configured input once. **probe** only reads devices. **test** runs the one-screen test.
-- To remove DeskSwitch, uncheck startup, save, exit the tray app and delete the app folder.
+DeskSwitch can try the unused port if a monitor switches away from the **Other device** input. For example, if Windows uses DisplayPort and the other device uses HDMI 2, the fallback is HDMI 1. The option is off by default and unavailable when both assignments match or only this machine controls its own input.
 
-The implementation uses the Windows [physical monitor API](https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-setvcpfeature).
+After a sync to the other device, DeskSwitch waits 5–60 seconds and checks each reachable monitor once. It only tries the spare port if the original request succeeded or the input was observed, two readings show neither the requested nor the spare input, and USB is still away.
 
-## Using a second controller
+**A blank picture doesn’t necessarily change the reported input.** If the display still reports the requested port, use the tray shortcut. DeskSwitch cannot reliably detect a missing video signal.
 
-Leave **Only switch when USB connects to this machine** off for normal operation. Enable it if the other device controls its own input. Each controller should select its own source only when it has USB. Without a second controller, you will need to select the other input manually in this mode.
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| The displays switch unexpectedly | Unplugging every tracked USB device looks like moving the switch. Check the IDs on both sides and track a device that stays connected to the switch. |
+| Only one direction works | Try a direct video cable. Some monitors, docks, adapters and KVMs drop the DDC/CI connection when the input changes. |
+| A monitor is missing | Run `.\DeskSwitch.exe probe` and check `Switch.log`. Compare the model ID with the Devices list. Mirrored displays sharing one Windows monitor handle are skipped. |
+| The wrong input appears | The app uses MCCS input source `0x60` with decimal values 15 for DisplayPort, 17 for HDMI 1 and 18 for HDMI 2. Verify that your monitor uses these values. |
+| The build fails because the executable is locked | Choose **Exit** from the tray menu before rebuilding. |
+
+<details>
+<summary>Command line, local files and removal</summary>
+
+Run these commands from the app folder in PowerShell.
+
+| Command | Effect |
+| --- | --- |
+| `.\DeskSwitch.exe probe` | Logs USB ownership, display IDs and current inputs without switching. |
+| `.\DeskSwitch.exe this` | Requests the input assigned to this machine once. Legacy alias `pc`. |
+| `.\DeskSwitch.exe other` | Requests the other device’s input once. Legacy alias `mac`. |
+| `.\DeskSwitch.exe test` | With the first matching screen on DisplayPort, tries HDMI 1 for six seconds and attempts to return. Exit the tray app first. [Test-One-Screen.cmd](Test-One-Screen.cmd) runs this same fixed-port test. |
+
+Preferences, hardware IDs and diagnostics stay beside the executable in `DeskSwitch.ini`, `DeskSwitch.devices` and `Switch.log`. To remove the app, uncheck **Start at Windows sign-in**, save, exit from the tray and delete the folder.
+
+</details>
+
+Built with C# and Windows Forms. [Switch.cs](Switch.cs) uses the [Windows physical monitor API](https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-setvcpfeature) to send input commands.
