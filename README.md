@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/deskswitch.png" width="128" height="128" alt="DeskSwitch app icon">
+</p>
+
 # DeskSwitch
 
 **Switch your monitors with the same button you use for your keyboard and mouse.**
