@@ -6,7 +6,6 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using System.Threading;
-using System.Diagnostics;
 
 class Switch
 {
@@ -640,7 +639,8 @@ class Switch
         var fb = Add(form, new CheckBox { Checked = backup }, "If HDMI 1 changes, try HDMI 2 after", 24, 311, 292, 30);
         var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 312, 65, 30);
         Add(form, new Label(), "sec", 394, 315, 60, 26);
-        Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 346, 432, 60);
+        var hint = Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 346, 432, 1);
+        hint.Height = hint.GetPreferredSize(new Size(hint.Width, 0)).Height;
         Action refresh = delegate
         {
             fb.Enabled = !local.Checked && b.SelectedIndex == 1;
@@ -661,25 +661,29 @@ class Switch
             refresh();
         };
         refresh();
-        Add(form, new Label(), "Preview input (Esc to restore)", 24, 394, 430, 26);
+        var previewTitle = Add(form, new Label(), "Preview input (Esc to restore)", 24, hint.Bottom + 16, 432, 1);
+        previewTitle.Height = previewTitle.PreferredHeight;
+        int inputTop = previewTitle.Bottom + 8;
+        int footerTop = inputTop + 32 + 22;
+        form.ClientSize = new Size(form.ClientSize.Width, footerTop + 34 + 16);
         for (int i = 0; i < 3; i++)
         {
             int code = codes[i];
-            Add(form, new Button(), ports[i], 24 + 148 * i, 421, 136, 32).Click += delegate
+            Add(form, new Button(), ports[i], 24 + 148 * i, inputTop, 136, 32).Click += delegate
             {
                 Preview(code);
             };
         }
 
-        Add(form, new Button(), "Cancel", 220, 476, 98, 34).Click += delegate
+        Add(form, new Button(), "Cancel", 220, footerTop, 98, 34).Click += delegate
         {
             form.Close();
         };
-        Add(form, new Button(), "Devices...", 24, 476, 110, 34).Click += delegate
+        Add(form, new Button(), "Devices...", 24, footerTop, 110, 34).Click += delegate
         {
             Hardware();
         };
-        var save = Add(form, new Button { BackColor = head.BackColor, ForeColor = Color.White, FlatStyle = FlatStyle.Flat }, "Save", 328, 476, 128, 34);
+        var save = Add(form, new Button { BackColor = head.BackColor, ForeColor = Color.White, FlatStyle = FlatStyle.Flat }, "Save", 328, footerTop, 128, 34);
         save.Click += delegate
         {
             try
@@ -777,12 +781,6 @@ class Switch
                 }
 
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("Check devices and open log", null, delegate
-                {
-                    Log(Name(Owner()));
-                    Screens(-1);
-                    Process.Start("notepad.exe", "\"" + path + "\"");
-                });
                 menu.Items.Add("Exit", null, delegate
                 {
                     Application.Exit();
