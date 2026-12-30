@@ -300,7 +300,7 @@ class Switch
     const string run = @"Software\Microsoft\Windows\CurrentVersion\Run";
     static readonly string prefs = Path.ChangeExtension(Application.ExecutablePath, "ini");
     static int pc = 0, mac = 1, delay = 10;
-    static bool auto = true, backup = false, wake = true;
+    static bool localOnly = false, auto = true, backup = false, wake = true;
     static void Load()
     {
         try
@@ -339,7 +339,7 @@ class Switch
                         if (v >= 5 && v <= 60)
                             delay = v;
                         break;
-                    case "Auto":
+                    case "LocalOnly": localOnly = v == 1; break; case "Auto":
                         auto = v == 1;
                         break;
                     case "Fallback":
@@ -403,7 +403,7 @@ class Switch
             return;
         }
 
-        if (owner < 0 || now < due)
+        if (owner < 0 || (localOnly && owner == 0) || now < due)
             return;
         int input = codes[owner == 1 ? pc : mac];
         if (check > 0 && now >= check)
@@ -496,16 +496,18 @@ class Switch
         }
 
         var start = Add(form, new CheckBox { Enabled = canStart, Checked = startup }, "Start at Windows sign-in", 24, 248, 430, 28);
-        var fb = Add(form, new CheckBox { Checked = backup }, "Try HDMI 2 if Mac leaves HDMI 1 after", 24, 298, 292, 30);
-        var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 299, 65, 30);
-        Add(form, new Label(), "sec", 394, 302, 60, 26);
-        Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 337, 432, 60);
+        var local = Add(form, new CheckBox { Checked = localOnly }, "Only select PC when USB arrives (Mac companion)", 24, 277, 432, 28);
+        var fb = Add(form, new CheckBox { Checked = backup }, "Try HDMI 2 if Mac leaves HDMI 1 after", 24, 311, 292, 30);
+        var wait = Add(form, new NumericUpDown { Minimum = 5, Maximum = 60, Value = delay }, "", 320, 312, 65, 30);
+        Add(form, new Label(), "sec", 394, 315, 60, 26);
+        Add(form, new Label { ForeColor = Color.SlateGray }, "Checks each monitor once. If it still reports HDMI 1 with a blank picture, use the HDMI 2 tray shortcut.", 24, 346, 432, 60);
         Action refresh = delegate
         {
-            fb.Enabled = b.SelectedIndex == 1;
+            fb.Enabled = !local.Checked && b.SelectedIndex == 1;
             wait.Enabled = fb.Enabled && fb.Checked;
             onWake.Enabled = follow.Checked;
         };
+        local.CheckedChanged += delegate { refresh(); };
         b.SelectedIndexChanged += delegate
         {
             refresh();
@@ -553,7 +555,7 @@ class Switch
                     }
                 }
 
-                File.WriteAllLines(prefs, new[] { "PC=" + a.SelectedIndex, "Mac=" + b.SelectedIndex, "Auto=" + Convert.ToInt32(follow.Checked), "Wake=" + Convert.ToInt32(onWake.Checked), "Fallback=" + Convert.ToInt32(fb.Checked), "Delay=" + wait.Value });
+                File.WriteAllLines(prefs, new[] { "PC=" + a.SelectedIndex, "Mac=" + b.SelectedIndex, "LocalOnly=" + Convert.ToInt32(local.Checked), "Auto=" + Convert.ToInt32(follow.Checked), "Wake=" + Convert.ToInt32(onWake.Checked), "Fallback=" + Convert.ToInt32(fb.Checked), "Delay=" + wait.Value });
                 Load();
                 form.Close();
                 Sync();
@@ -660,3 +662,4 @@ class Switch
         }
     }
 }
+

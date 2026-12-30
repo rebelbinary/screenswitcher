@@ -59,3 +59,9 @@ You can change these later under **Settings → Devices**. Saving devices applie
 - To remove DeskSwitch, uncheck startup, save, exit the tray app and delete the app folder.
 
 The implementation uses the Windows [physical monitor API](https://learn.microsoft.com/en-us/windows/win32/api/lowlevelmonitorconfigurationapi/nf-lowlevelmonitorconfigurationapi-setvcpfeature).
+
+## Using a second controller
+
+Leave **Only select PC when USB arrives** off for the standard Windows-only setup. Enable it if a separate Mac utility takes responsibility for HDMI. In that mode Windows only requests its own input on USB arrival, startup, wake, unlock or sync while the devices are present. Losing USB cancels pending work. The Mac utility should follow the same rule in reverse. Explicit manual commands still work.
+
+There is no Mac app bundled here. A future companion would need to observe USB arrival and wake, then select HDMI through the dock. Verify DDC/CI on each output first. Without a working Mac controller, enabling this mode leaves the Mac input selection to you.
