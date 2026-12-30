@@ -166,7 +166,6 @@ class Switch
     static string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Switch.log");
     static void Log(string s)
     {
-        Console.WriteLine(s);
         try
         {
             File.AppendAllText(path, DateTime.Now.ToString("s") + " " + s + Environment.NewLine);
@@ -202,8 +201,6 @@ class Switch
                 uint count;
                 if (GetMonitorInfo(h, ref i) && EnumDisplayDevices(i.name, 0, ref d, 0))
                 {
-                    if (target < 0)
-                        Log(i.name + " " + d.id);
                     if (Match(d.id) && GetNumberOfPhysicalMonitorsFromHMONITOR(h, out count) && count == 1)
                     {
                         Physical[] p = new Physical[1];
@@ -221,7 +218,6 @@ class Switch
             {
                 uint type, v, max, want = (uint)target;
                 bool read = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max);
-                string msg = p.label + " input " + (read ? v.ToString() : "unreadable");
                 if (step == Step.Capture)
                 {
                     if (!read || v == 0 || v > 255 || previous.ContainsKey(p.label)) return -1;
@@ -248,39 +244,9 @@ class Switch
                     }
                     Thread.Sleep(100);
                     bool changed = SetVCPFeature(p.handle, 96, want);
-                    Log(msg + " " + step + " -> " + want + (changed ? " sent" : " failed"));
+                    if (!changed) Log(p.label + " " + step + " failed: " + Marshal.GetLastWin32Error());
                     if (step == Step.Apply && changed) ok++;
                     continue;
-                }
-
-                if (target == -2)
-                {
-                    if (list.Count < 1 || !read || v != 15)
-                        return 0;
-                    bool hdmi = false, back = false;
-                    try
-                    {
-                        Thread.Sleep(150);
-                        bool sent = SetVCPFeature(p.handle, 96, 17);
-                        Log(sent ? "HDMI sent" : "HDMI error " + Marshal.GetLastWin32Error());
-                        Thread.Sleep(6000);
-                        hdmi = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) && v == 17;
-                        Log("HDMI confirmed: " + hdmi);
-                    }
-                    finally
-                    {
-                        Thread.Sleep(150);
-                        for (int j = 0; j < 3 && !back; j++)
-                        {
-                            bool sent = SetVCPFeature(p.handle, 96, 15);
-                            Log(sent ? "DP sent" : "DP error " + Marshal.GetLastWin32Error());
-                            Thread.Sleep(2500);
-                            back = GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) && v == 15;
-                        }
-                    }
-
-                    Log("DP confirmed: " + back);
-                    return back ? (hdmi ? 2 : 1) : 0;
                 }
 
                 if (!fallback && target == codes[mac] && check > 0 && accepted.Contains(p.label))
@@ -289,10 +255,7 @@ class Switch
                 {
                     int spare = SparePort(pc, mac);
                     if (spare < 0 || !read || v == target || v == codes[spare] || !accepted.Contains(p.label))
-                    {
-                        Log(msg + "; fallback skipped");
                         continue;
-                    }
 
                     Thread.Sleep(300);
                     if (Owner() != 0 || !GetVCPFeatureAndVCPFeatureReply(p.handle, 96, out type, out v, out max) || v == target || v == codes[spare])
@@ -300,25 +263,21 @@ class Switch
                     want = (uint)codes[spare];
                 }
 
-                if (target >= 0 && (!read || v != want))
+                if (!read || v != want)
                 {
                     Thread.Sleep(100);
                     bool sent = SetVCPFeature(p.handle, 96, want);
-                    msg += " -> " + want + (sent ? " sent" : " error " + Marshal.GetLastWin32Error());
+                    if (!sent) Log(p.label + " input change failed: " + Marshal.GetLastWin32Error());
                     if (sent && !fallback && target == codes[mac])
                         accepted.Add(p.label);
                 }
-                else if (read)
+                else
                 {
                     ok++;
                     if (target == codes[mac])
                         accepted.Add(p.label);
                 }
-
-                Log(msg);
             }
-
-            Log("Reachable monitor handles: " + list.Count);
             return ok;
         }
         finally
@@ -495,7 +454,6 @@ class Switch
         if (tries >= 4)
             return;
         tries++;
-        Log(Name(owner) + " attempt " + tries);
         bool watch = owner == 0 && backup && SparePort(pc, mac) >= 0;
         if (Screens(input) >= expected || (watch && accepted.Count >= expected))
             tries = 4;
@@ -779,18 +737,6 @@ class Switch
         Load();
         if (args.Length > 0)
         {
-            if (args[0] == "test")
-            {
-                int result = Screens(-2);
-                MessageBox.Show(result == 2 ? "Verified HDMI 1 and return to DisplayPort." : result == 1 ? "DisplayPort confirmed. HDMI 1 could not be verified. See Switch.log." : "Test incomplete. Select DisplayPort manually if needed. See Switch.log.", ProductName);
-            }
-
-            if (args[0] == "probe")
-            {
-                Log(Name(Owner()));
-                Screens(-1);
-            }
-
             if (args[0] == "this" || args[0] == "pc")
                 Screens(codes[pc]);
             if (args[0] == "other" || args[0] == "mac")

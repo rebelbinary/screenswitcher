@@ -50,7 +50,7 @@ Saving a changed assignment for the active device also uses this preview when au
 
 ## Configure devices
 
-In **Device Manager**, open a shared device’s **Properties → Details → Hardware Ids**. Copy only the part that looks like `VID_0BDA&PID_4A15`. Under **Monitors**, find the model code following `MONITOR\`, such as `AUS2722`. To list display IDs without changing inputs, run `.\ScreenSwitcher.exe probe` in PowerShell and open `Switch.log`.
+In **Device Manager**, open a shared device’s **Properties → Details → Hardware Ids**. Copy only the part that looks like `VID_0BDA&PID_4A15`. Under **Monitors**, find the model code following `MONITOR\`, such as `AUS2722`.
 
 For first launch, create a plain text file named **ScreenSwitcher.devices** alongside the executable. Replace the three lines below with your own values.
 
@@ -94,7 +94,7 @@ After a sync to the other device, Screen Switcher waits 5–60 seconds and check
 | --- | --- |
 | The displays switch unexpectedly | Unplugging every tracked USB device looks like moving the switch. Check the IDs on both sides and track a device that stays connected to the switch. |
 | Only one direction works | Try a direct video cable. Some monitors, docks, adapters and KVMs drop the DDC/CI connection when the input changes. |
-| A monitor is missing | Run `.\ScreenSwitcher.exe probe` and check `Switch.log`. Compare the model ID with the Devices list. Mirrored displays sharing one Windows monitor handle are skipped. |
+| A monitor is missing | Compare the monitor model ID in Device Manager with the Devices list. Mirrored displays sharing one Windows monitor handle are skipped. |
 | The wrong input appears | The app uses MCCS input source `0x60` with decimal values 15 for DisplayPort, 17 for HDMI 1 and 18 for HDMI 2. Verify that your monitor uses these values. |
 | The build fails because the executable is locked | Choose **Exit** from the tray menu before rebuilding. |
 
@@ -105,12 +105,10 @@ Run these commands from the app folder in PowerShell.
 
 | Command | Effect |
 | --- | --- |
-| `.\ScreenSwitcher.exe probe` | Logs USB ownership, display IDs and current inputs without switching. |
 | `.\ScreenSwitcher.exe this` | Requests the input assigned to this machine once. Legacy alias `pc`. |
 | `.\ScreenSwitcher.exe other` | Requests the other device’s input once. Legacy alias `mac`. |
-| `.\ScreenSwitcher.exe test` | With the first matching screen on DisplayPort, tries HDMI 1 for six seconds and attempts to return. Exit the tray app first. [Test-One-Screen.cmd](Test-One-Screen.cmd) runs this same fixed-port test. |
 
-Preferences, hardware IDs and diagnostics stay beside the executable in `ScreenSwitcher.ini`, `ScreenSwitcher.devices` and `Switch.log`. To remove the app, uncheck **Start at Windows sign-in**, save, exit from the tray and delete the folder.
+Preferences, hardware IDs and error logs stay beside the executable in `ScreenSwitcher.ini`, `ScreenSwitcher.devices` and `Switch.log`. To remove the app, uncheck **Start at Windows sign-in**, save, exit from the tray and delete the folder.
 
 </details>
 
